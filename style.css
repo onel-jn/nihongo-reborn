@@ -109,3 +109,6 @@ textarea{min-height:90px;font-family:monospace;font-size:13px;word-break:break-a
 .rd.src button,.rd.ans button{font-size:19px;line-height:1.7}
 .big b{font-size:34px}
 .dia .say{margin-top:6px}
+
+.row .pk{flex-basis:100%;margin:0}
+.pad:not(.s){max-height:41vh}

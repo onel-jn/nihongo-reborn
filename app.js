@@ -547,10 +547,13 @@ function resample(pts, n = 24) {
   return { pts: out, L };
 }
 const meanDist = (a, b) => a.reduce((s, p, i) => s + Math.hypot(p[0] - b[i][0], p[1] - b[i][1]), 0) / a.length;
+const sampleLen = p => p.reduce((s, q, i) => i ? s + Math.hypot(q[0] - p[i - 1][0], q[1] - p[i - 1][1]) : 0, 0);
 
-function padHTML(c, cls = 'pad') {
-  return `<svg class="${cls}" viewBox="0 0 109 109" role="img" aria-label="${c} 획순"><line x1="54.5" y1="2" x2="54.5" y2="107"/><line x1="2" y1="54.5" x2="107" y2="54.5"/>
-  <g class="gg">${(SK[c] || []).map(d => `<path class="g" d="${d}"/>`).join('')}</g><g class="dd"></g><g class="hh"></g><g class="uu"></g></svg>`;
+// guide: full = 회색 글자 전체, first = 첫 획만, none = 빈칸
+function padHTML(c, cls = 'pad', guide = 'full') {
+  const g = (SK[c] || []).filter((_, i) => guide === 'full' || (guide === 'first' && i === 0));
+  return `<svg class="${cls}" viewBox="0 0 109 109" role="img" aria-label="${guide === 'none' ? '쓰기 칸' : c + ' 획순'}"><line x1="54.5" y1="2" x2="54.5" y2="107"/><line x1="2" y1="54.5" x2="107" y2="54.5"/>
+  <g class="gg">${g.map(d => `<path class="g" d="${d}"/>`).join('')}</g><g class="dd"></g><g class="hh"></g><g class="uu"></g></svg>`;
 }
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 // 획을 순서대로 그리는 애니메이션
@@ -570,11 +573,24 @@ function animateStrokes(svg, c, cls = 'h', only = null, onEnd = null) {
   if (onEnd) setTimeout(() => { if (svg._run === run) onEnd(); }, delay + 250);
 }
 
+// 크기(s)와 위치(tx, ty)를 맞춰 본보기 좌표를 사용자 좌표로 옮기는 변환을 구한다
+function simFit(u, e, scale = true) {
+  const n = u.length, mu = [0, 0], me = [0, 0];
+  for (let i = 0; i < n; i++) { mu[0] += u[i][0] / n; mu[1] += u[i][1] / n; me[0] += e[i][0] / n; me[1] += e[i][1] / n; }
+  let num = 0, den = 0;
+  for (let i = 0; i < n; i++) { const ex = e[i][0] - me[0], ey = e[i][1] - me[1]; num += (u[i][0] - mu[0]) * ex + (u[i][1] - mu[1]) * ey; den += ex * ex + ey * ey; }
+  let s = scale && den > 1 ? num / den : 1;
+  s = Math.min(1.8, Math.max(0.5, s));
+  return { s, tx: mu[0] - s * me[0], ty: mu[1] - s * me[1] };
+}
+const applyFit = (f, pts) => pts.map(([x, y]) => [f.s * x + f.tx, f.s * y + f.ty]);
+
 class Writer {
-  constructor(svg, c, msgEl, onDone) {
-    this.svg = svg; this.c = c; this.msgEl = msgEl; this.onDone = onDone;
+  // mode: full(덧쓰기) | first(첫 획만 보임) | none(혼자 쓰기)
+  constructor(svg, c, msgEl, onDone, mode = 'full') {
+    this.svg = svg; this.c = c; this.msgEl = msgEl; this.onDone = onDone; this.mode = mode;
     this.exp = SK[c].map(d => ({ d, ...sampleStroke(d) }));
-    this.k = 0; this.fails = 0; this.total = 0; this.pts = null;
+    this.k = 0; this.fails = 0; this.total = 0; this.pts = null; this.pu = []; this.pe = []; this.fit = null;
     svg.addEventListener('pointerdown', e => this.down(e));
     svg.addEventListener('pointermove', e => this.move(e));
     svg.addEventListener('pointerup', e => this.up(e));
@@ -593,42 +609,65 @@ class Writer {
   move(e) { if (!this.pts) return; e.preventDefault(); this.pts.push(this.pt(e)); this.draw(); }
   up() { if (!this.pts) return; const p = this.pts; this.pts = null; this.judge(p); }
   draw() { this.path.setAttribute('d', 'M' + this.pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L')); }
+  // 회색 안내선이 있는 획은 제자리에 쓰는지 본다.
+  // 안내선이 없는 획은 앞에 쓴 획들로 글자의 크기와 위치를 추정해서, 그 자리에 맞는 모양인지 본다.
+  guided() { return this.mode === 'full' || (this.mode === 'first' && this.k === 0); }
+  score(u, ep, guided) {
+    if (guided) { const d = meanDist(u.pts, ep); return { d, ok: d < 15 }; }
+    if (this.fit && this.fit.scaled) { const d = meanDist(u.pts, applyFit(this.fit, ep)); return { d, ok: d < 9 * Math.max(1, this.fit.s) }; }
+    // 첫 획(또는 앞 획이 점처럼 짧을 때): 지금 획까지 합쳐 크기와 위치를 맞춘다. 글자가 칸 안에 들어오는지도 본다
+    const U2 = [...this.pu, ...u.pts], E2 = [...this.pe, ...ep];
+    const f = simFit(U2, E2, sampleLen(ep) >= 15), d = Math.max(meanDist(u.pts, applyFit(f, ep)), this.pu.length ? meanDist(this.pu, applyFit(f, this.pe)) : 0);
+    const cx = f.s * 54.5 + f.tx, cy = f.s * 54.5 + f.ty;
+    return { d, ok: d < 10 && cx > 20 && cx < 89 && cy > 20 && cy < 89 };
+  }
   judge(pts) {
     const u = resample(pts), e = this.exp[this.k];
     if (u.L < 3 && e.L > 12) { this.path.remove(); return; } // 단순 탭은 무시
-    const T = 15;
-    const f = meanDist(u.pts, e.pts), r = meanDist(u.pts, e.pts.slice().reverse());
-    if (f < T || (e.L < 12 && r < T)) return this.accept();
+    const guided = this.guided(), rev = p => p.slice().reverse();
+    const F = this.score(u, e.pts, guided), R = this.score(u, rev(e.pts), guided);
+    if (F.ok && (e.L < 12 || F.d <= R.d)) return this.accept(u.pts, e.pts);
+    if (e.L < 12 && R.ok) return this.accept(u.pts, rev(e.pts));
     let why = 'pos';
-    if (r < T) why = 'dir';
-    else if (this.exp.slice(this.k + 1).some(x => meanDist(u.pts, x.pts) < T || meanDist(u.pts, x.pts.slice().reverse()) < T)) why = 'order';
-    this.reject(why);
+    if (R.ok) why = 'dir';
+    else if (this.exp.slice(this.k + 1).some(x => this.score(u, x.pts, guided).ok || this.score(u, rev(x.pts), guided).ok)) why = 'order';
+    this.reject(why, guided);
   }
-  accept() {
+  accept(upts, epts) {
     this.path.remove();
-    const p = document.createElementNS(NS, 'path'); p.setAttribute('d', this.exp[this.k].d); p.setAttribute('class', 'd'); $('.dd', this.svg).appendChild(p);
+    const guided = this.guided();
+    this.pu.push(...upts); this.pe.push(...epts);
+    const scaled = this.exp.slice(0, this.k + 1).some(x => x.L >= 15);
+    this.fit = { ...simFit(this.pu, this.pe, scaled), scaled };
+    const p = document.createElementNS(NS, 'path'); p.setAttribute('d', this.exp[this.k].d); p.setAttribute('class', 'd');
+    if (!guided) p.setAttribute('transform', `matrix(${this.fit.s.toFixed(3)} 0 0 ${this.fit.s.toFixed(3)} ${this.fit.tx.toFixed(1)} ${this.fit.ty.toFixed(1)})`);
+    $('.dd', this.svg).appendChild(p);
     $('.hh', this.svg).innerHTML = '';
     this.k++; this.fails = 0;
     if (this.k >= this.exp.length) { this.msg(this.total ? '다 썼어요!' : '잘 썼어요! 순서와 방향 모두 정확해요.'); this.onDone(this.total); }
     else this.msg(`좋아요. 이제 ${this.k + 1}번째 획이에요.`);
   }
-  reject(why) {
+  reject(why, guided) {
     this.total++; this.fails++;
     const p = this.path; p.setAttribute('class', 'bad'); setTimeout(() => p.remove(), 700);
-    const m = { dir: '방향이 반대예요. 빨간 점에서 시작해 보세요.', order: `순서가 달라요. 지금은 ${this.k + 1}번째 획을 쓸 차례예요.`, pos: '위치나 모양이 조금 달라요. 회색 글자 위를 따라 써 보세요.' }[why];
+    const pos = guided ? '위치나 모양이 조금 달라요. 회색 글자 위를 따라 써 보세요.'
+      : this.fit ? '모양이나 위치가 조금 달라요. 앞에 쓴 획과 크기와 자리를 맞춰 보세요.' : '모양이 조금 달라요. 칸 가운데에 크게 써 보세요.';
+    const m = { dir: '방향이 반대예요. 빨간 점에서 시작해 보세요.', order: `순서가 달라요. 지금은 ${this.k + 1}번째 획을 쓸 차례예요.`, pos }[why];
     this.msg(m + (this.fails >= 2 ? ' 빨간 선이 힌트예요.' : ''));
     this.hint();
   }
   hint() {
     const hh = $('.hh', this.svg); hh.innerHTML = '';
+    const f = this.fit;
+    if (!this.guided() && f) hh.setAttribute('transform', `matrix(${f.s.toFixed(3)} 0 0 ${f.s.toFixed(3)} ${f.tx.toFixed(1)} ${f.ty.toFixed(1)})`); else hh.removeAttribute('transform');
     const [x, y] = this.exp[this.k].pts[0];
     if (this.fails >= 2) animateStrokes(this.svg, this.c, 'h', this.k);
     const c = document.createElementNS(NS, 'circle'); c.setAttribute('cx', x); c.setAttribute('cy', y); c.setAttribute('r', 4.5); c.setAttribute('class', 'sp'); hh.appendChild(c);
   }
   reset() {
-    this.k = 0; this.fails = 0; this.pts = null;
-    $('.dd', this.svg).innerHTML = ''; $('.hh', this.svg).innerHTML = ''; $('.uu', this.svg).innerHTML = '';
-    this.msg('1번째 획부터 써 보세요.');
+    this.k = 0; this.fails = 0; this.pts = null; this.pu = []; this.pe = []; this.fit = null;
+    $('.dd', this.svg).innerHTML = ''; $('.hh', this.svg).innerHTML = ''; $('.uu', this.svg).innerHTML = ''; $('.hh', this.svg).removeAttribute('transform');
+    this.msg(this.mode === 'full' ? '1번째 획부터 써 보세요.' : this.mode === 'first' ? '첫 획만 보여요. 나머지는 기억해서 써 보세요.' : '빈칸에 혼자 써 보세요.');
   }
 }
 
@@ -658,13 +697,14 @@ function kanaTasks(u) {
   cs.forEach((c, i) => t.push({ t: 'intro', k: 'c', ref: c, tip: i === 0, step: '듣기' }));
   shuffle(cs).forEach(c => t.push({ t: 'lch', ref: c, opts: shuffle([c, ...distract(c, 3, cs)]), step: '듣기' }));
   shuffle(cs).forEach(c => t.push({ t: 'rch', ref: c, opts: shuffle([c, ...distract(c, 3, cs)]), step: '읽기' }));
-  cs.forEach(c => t.push({ t: 'write', ref: c, step: '쓰기' }));
+  cs.forEach(c => t.push(...writeSteps(c)));
   pickN(cs.filter(c => CH[c].w.length > 1 && CH[c].w !== c), 2).forEach(c => {
     const w = CH[c].w, letters = [...w];
     const extra = pickN(cs.filter(x => !letters.includes(x)), 1);
     t.push({ t: 'build', ref: w, ko: CH[c].ko, tiles: shuffle([...letters, ...extra]), step: '단어 만들기' });
   });
-  pickN(cs, 4).forEach((c, i) => t.push({ t: i % 2 ? 'lch' : 'rch', ref: c, opts: shuffle([c, ...distract(c, 3, cs)]), step: '퀴즈' }));
+  pickN(cs, 2).forEach((c, i) => t.push({ t: i % 2 ? 'lch' : 'rch', ref: c, opts: shuffle([c, ...distract(c, 3, cs)]), step: '퀴즈' }));
+  pickN(cs, 2).forEach(c => t.push(kanaDict(c, '퀴즈')));
   return t;
 }
 // 여러 개 중 고르기 문제 (단어, 한자, 문장, 이야기 공통)
@@ -679,7 +719,7 @@ function wordsTasks(u) {
   const ws = u.items, t = [];
   ws.forEach((w, i) => t.push({ t: 'intro', k: 'v', ref: w, tip: i === 0, step: '듣기', id: 'v:' + w }));
   pickN(ws, 5).forEach(w => t.push(vocabMean(w, ws, '읽기')));
-  (u.writes || []).forEach(c => { if (SK[c]) t.push({ t: 'write', ref: c, step: '쓰기' }); });
+  (u.writes || []).forEach(c => { if (SK[c]) t.push(...writeSteps(c)); });
   pickN(ws.filter(w => w.length > 1 && w.length <= 6), 2).forEach(w => {
     const letters = [...w], pool = [...new Set(ws.join(''))].filter(c => !letters.includes(c) && c !== 'ー');
     t.push({ t: 'build', id: 'v:' + w, ref: w, ko: VOC[w].ko, tiles: shuffle([...letters, ...pickN(pool, 1)]), step: '단어 만들기' });
@@ -697,20 +737,26 @@ function kanjiTasks(u) {
   const ks = u.items, t = [];
   ks.forEach(k => t.push({ t: 'intro', k: 'j', ref: k, step: '듣기', id: 'j:' + k }));
   shuffle(ks).forEach((k, i) => t.push(i % 2 ? kanjiRead(k, ks, '읽기') : kanjiHun(k, ks, '읽기')));
-  pickN(ks, 3).forEach(k => t.push({ t: 'write', ref: k, step: '쓰기' }));
+  const wk = pickN(ks, 3); wk.forEach(k => t.push(...writeSteps(k)));
   pickN(ks.filter(k => [...KJ[k].ex].length > 1), 2).forEach(k => {
     const K = KJ[k], letters = [...K.ex];
     t.push({ t: 'build', id: 'j:' + k, ref: K.ex, ko: K.mean, say: K.rd, tiles: shuffle([...letters, ...pickN(ks.filter(x => !letters.includes(x)), 1)]), step: '단어 만들기' });
   });
   // 같은 한자를 쓰는 한국어 단어 → 한자
-  pickN(ks.filter(k => KJ[k].kr !== '-'), 3).forEach(k => {
+  pickN(ks.filter(k => KJ[k].kr !== '-'), 2).forEach(k => {
     const K = KJ[k], wrong = pickN(ks.filter(x => x !== k && !K.kr.includes(kSound(x))), 3);
     t.push(mc({ id: 'j:' + k, step: '퀴즈', prompt: `한국어 "${K.kr}"에도 쓰는 한자는?`, opts: shuffle([k, ...wrong]), optJa: 1, ans: k, fb: `${esc(K.kr)}의 "${esc(kSound(k))}" = ${ja(k)} (${esc(K.hun)})` }));
   });
   const k = pickN(ks, 1)[0], K = KJ[k];
   t.push(mc({ id: 'j:' + k, step: '퀴즈', prompt: '잘 듣고 들린 말을 고르세요', say: K.rd, auto: 1, peek: `한글 발음: <b>${esc(hg(K.rd))}</b>`, opts: opts4(K.ex, ks.map(x => KJ[x].ex)), optJa: 1, ans: K.ex, fb: `${ja(K.ex)} = <span lang="ja">${esc(K.rd)}</span> (${esc(K.mean)})` }));
+  t.push(kanjiDict(pickN(wk, 1)[0], '퀴즈'));
   return t;
 }
+// 쓰기: 덧쓰기 → 첫 획만 보고 쓰기
+const writeSteps = (c, step = '쓰기') => [{ t: 'write', ref: c, mode: 'full', step }, { t: 'write', ref: c, mode: 'first', step }];
+// 듣고 쓰기: 빈칸에 혼자 쓴다. 채점해서 복습 간격에 반영한다
+const kanaDict = (c, step) => ({ t: 'write', ref: c, mode: 'none', dict: 'kana', id: 'c:' + c, step });
+const kanjiDict = (k, step) => ({ t: 'write', ref: k, mode: 'none', dict: 'kanji', id: 'j:' + k, step });
 
 // 문장 조립: 어순을 바꿔도 되는 문장은 마지막 어절(서술어)을 빼고 순서를 바꾼 것도 정답
 function sentAnswers(s, re) {
@@ -730,7 +776,7 @@ function gramTasks(u) {
   const g = GRAM[u.gi], ids = u.items, t = [];
   ids.forEach((id, i) => t.push({ t: 'intro', k: 's', ref: id, tip: i === 0, step: '듣기', id }));
   pickN(ids, 2).forEach(id => t.push(sentMean(id, ids, '읽기')));
-  pickN(kanjiIn(ids.map(id => SENT[id].s).join('')), 2).forEach(c => t.push({ t: 'write', ref: c, step: '쓰기' }));
+  pickN(kanjiIn(ids.map(id => SENT[id].s).join('')), 2).forEach(c => t.push(...writeSteps(c)));
   shuffle(ids).forEach(id => t.push(sentBuild(id, '문장 만들기')));
   g.q.forEach(([a, ans, b, wrong, ko]) => t.push(mc({ step: '퀴즈', prompt: '빈칸에 알맞은 말은?', big: a + '（　）' + b, sub: ko, opts: shuffle([ans, ...wrong]), optJa: 1, ans, sayAfter: a + ans + b, fb: `${ja(a + ans + b)}<br>${esc(ko)}<br><span class="sub">${esc(g.tip)}</span>` })));
   t.push(sentMean(pickN(ids, 1)[0], ids, '퀴즈', true));
@@ -743,7 +789,7 @@ function storyTasks(u) {
   pickN(idx, 3).forEach(i => t.push(mc({ step: '읽기', prompt: '무슨 뜻일까요?', big: st.l[i][0], opts: opts4(st.l[i][1], st.l.map(x => x[1])), ans: st.l[i][1], sayAfter: st.l[i][0], fb: `${ja(st.l[i][0])}<br>${esc(st.l[i][1])}` })));
   let chars = kanjiIn(st.l.map(x => x[0]).join(''));
   if (!chars.length) chars = [...new Set(reading(st.t).replace(/\s/g, ''))].filter(c => SK[c]);
-  pickN(chars, 2).forEach(c => t.push({ t: 'write', ref: c, step: '쓰기' }));
+  pickN(chars, 2).forEach(c => t.push(...writeSteps(c)));
   const n = Math.min(4, st.l.length), s0 = Math.floor(Math.random() * (st.l.length - n + 1));
   const lines = idx.slice(s0, s0 + n);
   t.push({ t: 'order', si: u.si, lines, perm: shuffle(lines), step: '순서 맞추기' });
@@ -770,7 +816,9 @@ async function startReview() {
   const words = Object.keys(WORD);
   const tasks = due.map(id => {
     const v = id.slice(2);
-    const two = Math.random() < .5;
+    const two = Math.random() < .5, dict = Math.random() < 1 / 3;
+    if (dict && id[0] === 'c' && SK[v] && CH[v]) return kanaDict(v, '복습');
+    if (dict && id[0] === 'j') return kanjiDict(v, '복습');
     if (id[0] === 'w') return { t: 'lpic', ref: v, opts: shuffle([v, ...pickN(words, 3, [v])]), step: '복습' };
     if (id[0] === 'v') { const pool = U[VOC[v].uid].items; return two ? vocabMean(v, pool, '복습') : vocabListen(v, pool, '복습'); }
     if (id[0] === 'j') { const pool = U[KJ[v].uid].items; return two ? kanjiHun(v, pool, '복습') : kanjiRead(v, pool, '복습'); }
@@ -878,9 +926,20 @@ const VIEWS = {
     <div class="opts">${tk.opts.map(o => `<button data-a="pick" data-v="${o}"><b>${esc(soundOf(o))}</b> <span class="sub">${esc(romaOf(o))}</span></button>`).join('')}</div>`;
   },
   write(tk) {
-    return `${kindLabel(tk)}<p class="q">획순을 보고 따라 써 보세요</p>
-    ${padHTML(tk.ref)}<p class="wmsg" aria-live="polite">빨간 선이 획순이에요. 끝나면 1번째 획부터 써요.</p>
-    <div class="row" style="justify-content:center"><button class="alt" data-a="replay">획순 보기</button><button class="alt" data-a="clear">처음부터</button>${sayBtn(tk.ref)}</div>
+    const mode = tk.mode || 'full', c = tk.ref;
+    let head;
+    if (mode === 'none') {
+      if (tk.dict === 'kanji') {
+        const K = KJ[c];
+        head = `<p class="q">듣고 빈칸에 들어갈 한자를 써 보세요</p><p class="md">${ja(K.ex.replace(c, '（　）'))}</p><p class="sub">${esc(K.mean)}</p><div class="row" style="justify-content:center">${sayBtn(K.rd, false, '다시 듣기')}${peekBtn(`읽기: <span lang="ja">${esc(K.rd)}</span> ${hgSpan(K.rd)}`)}</div>`;
+      } else {
+        head = `<p class="q">잘 듣고 들린 글자를 ${c === toHira(c) ? '히라가나' : '가타카나'}로 써 보세요</p><div class="row" style="justify-content:center">${sayBtn(c, false, '다시 듣기')}${peekBtn(`소리: <b>${esc(soundOf(c))}</b> (${esc(romaOf(c))})`)}</div>`;
+      }
+    } else head = `<p class="q">${mode === 'full' ? '획순을 보고 따라 써 보세요' : '첫 획만 보여요. 나머지는 기억해서 써 보세요'}</p>`;
+    const first = { full: '빨간 선이 획순이에요. 끝나면 1번째 획부터 써요.', first: '회색 첫 획부터 써 보세요.', none: '빈칸에 혼자 써 보세요. 획순 보기를 누르면 틀린 것으로 기록돼요.' }[mode];
+    return `${kindLabel(tk)}${head}
+    ${padHTML(c, 'pad', mode)}<p class="wmsg" aria-live="polite">${first}</p>
+    <div class="row" style="justify-content:center"><button class="alt" data-a="replay">획순 보기</button><button class="alt" data-a="clear">처음부터</button>${mode === 'none' ? '' : sayBtn(c)}</div>
     <p class="credit small" style="margin-top:0">${CREDIT_SHORT}</p>`;
   },
   build(tk) {
@@ -973,21 +1032,37 @@ const BIND = {
     const pick = base.pick; base.pick = b => { say(tk.ref); pick(b); };
   },
   write(tk) {
-    const svg = $('#bd .pad'), msg = $('#bd .wmsg');
-    let finished = false;
-    const w = new Writer(svg, tk.ref, msg, fails => {
+    const svg = $('#bd .pad'), msg = $('#bd .wmsg'), mode = tk.mode || 'full', c = tk.ref;
+    let finished = false, peeked = false;
+    const sound = tk.dict === 'kanji' ? KJ[c].rd : c;
+    const w = new Writer(svg, c, msg, fails => {
       finished = true;
+      if (mode === 'none') {
+        // 듣고 쓰기는 채점한다: 획순을 보지 않고 2번 이하로 틀리면 정답
+        const ok = !peeked && fails <= 2;
+        const info = tk.dict === 'kanji' ? `${ja(c)} ${esc(KJ[c].hun)} · ${ja(KJ[c].ex)} <span lang="ja">(${esc(KJ[c].rd)})</span>` : `${ja(c)} "${esc(soundOf(c))}" (${esc(romaOf(c))})`;
+        graded(tk, ok, `<p>${info}</p>${ok ? '' : `<p class="sub small">${peeked ? '획순을 봤어요.' : `${fails}번 틀렸어요.`} 내일 복습에서 다시 써 봐요.</p>`}`);
+        say(sound);
+        return;
+      }
       bump(); SESS.n++;
       if (fails >= 3 && !tk.again) { SESS.tasks.push({ ...tk, again: 1 }); }
       S().session = SESS; save();
       setFoot(`<div class="fb" role="alert"><b>${fails ? '다 썼어요' : '잘 썼어요!'}</b>${fails >= 3 && !tk.again ? '<p class="sub small">세트 끝에 한 번 더 써 봐요.</p>' : ''}</div><button class="go" data-a="next">계속</button>`, 'ok');
       $('#ft [data-a=next]').focus({ preventScroll: true });
-    });
-    const demo = () => animateStrokes(svg, tk.ref, 'h', null, () => { if (!finished) { $('.dd', svg).innerHTML = ''; w.reset(); } });
-    ACT.replay = () => { if (finished) return animateStrokes(svg, tk.ref, 'd'); w.reset(); demo(); };
+    }, mode);
+    const demo = () => animateStrokes(svg, c, 'h', null, () => { if (!finished) { $('.dd', svg).innerHTML = ''; w.reset(); } });
+    ACT.replay = () => { if (finished) return animateStrokes(svg, c, 'd'); peeked = true; w.reset(); demo(); };
     ACT.clear = () => { if (!finished) w.reset(); };
-    setFoot('<button class="alt" data-a="next">건너뛰기</button>');
-    demo();
+    if (mode === 'none') {
+      // 건너뛰면 틀린 것으로 기록
+      ACT.skipw = () => { if (finished) return; finished = true; graded(tk, false, `<p>정답: ${tk.dict === 'kanji' ? ja(c) + ' ' + esc(KJ[c].hun) : ja(c) + ' "' + esc(soundOf(c)) + '"'}</p>`); animateStrokes(svg, c, 'h'); say(sound); };
+      setFoot('<button class="alt" data-a="skipw">모르겠어요</button>');
+      setTimeout(() => say(sound), 300);
+    } else {
+      setFoot('<button class="alt" data-a="next">건너뛰기</button>');
+      if (mode === 'full') demo();
+    }
   },
   build(tk) {
     const placed = [];
@@ -1054,7 +1129,7 @@ function finishLesson() {
   $('.bar i').style.width = '100%';
   $('#bd').innerHTML = `<div>
     ${grown ? `<div class="scene" style="width:100%;border-radius:16px;height:220px">${scene(stageOf(after))}</div><h1>${after}살이 되었어요!</h1>${stageOf(after) > stageOf(before) ? `<p>${STAGES[stageOf(after)].name}에 들어갔어요.</p>` : ''}` : '<h1>세트 완료!</h1>'}
-    <p class="q">처음에 맞힌 문제 ${s.ok} / ${s.tasks.filter(t => !t.again && t.t !== 'intro' && t.t !== 'write').length}</p>
+    <p class="q">처음에 맞힌 문제 ${s.ok} / ${s.tasks.filter(t => !t.again && t.t !== 'intro' && !(t.t === 'write' && t.mode !== 'none')).length}</p>
     ${s.kind === 'unit' ? '<p class="sub">배운 것은 내일부터 복습에 나와요.</p>' : '<p class="sub">다음 복습 날짜가 정해졌어요.</p>'}
     ${notes.map(n => `<p class="note">${n}</p>`).join('')}
   </div>`;
