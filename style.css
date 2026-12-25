@@ -116,3 +116,6 @@ textarea{min-height:90px;font-family:monospace;font-size:13px;word-break:break-a
 .wbox .seg{width:100%}.wbox .seg button{white-space:nowrap;font-size:15px;padding:6px 2px}
 .mob{transform-box:view-box;transform-origin:262px 20px;animation:sway 4s ease-in-out infinite}@keyframes sway{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(4deg)}}@media (prefers-reduced-motion:reduce){.mob{animation:none}}
 .rules{width:100%;border-collapse:collapse;font-size:15px;margin:6px 0;text-align:left}.rules th,.rules td{border-bottom:1px solid var(--line);padding:6px 4px;vertical-align:top}.rules th{font-size:13px;color:var(--sub,inherit);font-weight:600}.rules td:first-child{white-space:nowrap}
+/* PC에서도 휴대폰 폭으로: 화면 전체를 가운데 480px 기둥에 놓는다(그림이 넓게 커지지 않게) */
+:root{--appw:480px}
+@media (min-width:481px){html{background:light-dark(#f1e8d6,#110c0a)}body{max-width:var(--appw);margin:0 auto;min-height:100%;box-shadow:0 0 0 1px var(--line),0 12px 40px rgb(0 0 0/.12)}nav,#ls{max-width:var(--appw);margin:0 auto}#ls{box-shadow:0 0 0 1px var(--line)}#sheet .sh{max-width:var(--appw)}.w{max-width:none}}
