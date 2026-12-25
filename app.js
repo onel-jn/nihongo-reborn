@@ -100,12 +100,13 @@ addUnit({ id: 's0', age: 5, kind: 'story', si: 0, title: '이야기: ' + STORY[0
 KROWS.forEach((r, i) => { const it = parseRow(r[1]); it.forEach(x => CH[x.ch] = { ...x, uid: 'k' + i }); addUnit({ id: 'k' + i, age: 6, kind: 'kana', title: '가타카나 ' + r[0], desc: it.map(x => x.ch).join(' '), tip: r[2], items: it.map(x => x.ch) }); });
 wordsUnit('kword', 6, 'kword', ['ド', 'パ', 'ー']);
 KANJI.forEach((g, i) => {
-  const items = g[1].trim().split('\n').map(l => { const [k, hun, on, kun, ex, rd, mean, kr] = l.split('|'); KJ[k] = { k, hun, on, kun, ex, rd, mean, kr, uid: 'j' + i }; return k; });
-  addUnit({ id: 'j' + i, age: i < 5 ? 6 : 7, kind: 'kanji', title: '한자: ' + g[0], desc: items.join(' '), items });
+  const o = g[2] || {}; // 8세 이후 단원은 나이와 쓰기 선택(wopt)을 데이터에 적는다
+  const items = g[1].trim().split('\n').map(l => { const [k, hun, on, kun, ex, rd, mean, kr] = l.split('|'); KJ[k] = { k, hun, on, kun, ex, rd, mean, kr, uid: 'j' + i, opt: !!o.wopt }; return k; });
+  addUnit({ id: 'j' + i, age: o.age || (i < 5 ? 6 : 7), kind: 'kanji', title: '한자: ' + g[0], desc: items.join(' '), items, wopt: !!o.wopt });
 });
 GRAM.forEach((g, i) => {
   const items = g.s.map(([s, ko, d, re], j) => { const id = `s:${i}:${j}`; SENT[id] = { s, ko, d, re: !!re, g: i }; return id; });
-  addUnit({ id: 'g' + i, age: i < 5 ? 6 : 7, kind: 'gram', gi: i, title: '문장 ' + (i + 1) + '. ' + g.n, desc: g.d, tip: g.tip, items });
+  addUnit({ id: 'g' + i, age: g.age || (i < 5 ? 6 : 7), kind: 'gram', gi: i, title: '문장 ' + (i + 1) + '. ' + g.n, desc: g.d, tip: g.tip, items });
 });
 addUnit({ id: 's1', age: 7, kind: 'story', si: 1, title: '이야기: ' + STORY[1].n, desc: '짧은 이야기' });
 addUnit({ id: 's2', age: 7, kind: 'story', si: 2, title: '이야기: ' + STORY[2].n, desc: '짧은 이야기' });
@@ -113,17 +114,21 @@ addUnit({ id: 's2', age: 7, kind: 'story', si: 2, title: '이야기: ' + STORY[2
 // 추천 순서
 const ORDER = ['b0', 'b1', 'b2', 'h0', 'h1', 'h2', 'h3', 'h4', 'greet', 'h5', 'h6', 'h7', 'h8', 'h9', 'h10', 'h11', 'h12', 'h13', 'h14', 'small', 's0',
   'k0', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'k8', 'k9', 'kword', 'j0', 'g0', 'j1', 'g1', 'j2', 'g2', 'j3', 'g3', 'j4', 'g4',
-  'j5', 'g5', 'j6', 'g6', 'j7', 'g7', 's1', 'j8', 'g8', 'j9', 'g9', 's2'];
+  'j5', 'g5', 'j6', 'g6', 'j7', 'g7', 's1', 'j8', 'g8', 'j9', 'g9', 's2',
+  'j10', 'g10'];
 // 열린 단원. 새 단원은 data.js와 ORDER에 추가하면 지도에 나타난다
 const READY = new Set(ORDER);
 const START_AT = { zero: 0, hira: ORDER.indexOf('k0'), kata: ORDER.indexOf('j0') };
 const STAGES = [
   { name: '집', ages: '0~2세', min: 0, max: 2 },
   { name: '유치원', ages: '3~5세', min: 3, max: 5 },
-  { name: '초등 1학년', ages: '6~7세', min: 6, max: 7 }
+  { name: '초등 1학년', ages: '6~7세', min: 6, max: 7 },
+  { name: '초등 2~3학년', ages: '8~9세', min: 8, max: 9 }
 ];
-const LATER = ['초등 고학년 (8~12세)', '중학교와 고등학교', '대학과 회사', 'JLPT N5~N1 실전'];
-const stageOf = age => age <= 2 ? 0 : age <= 5 ? 1 : 2;
+// 아직 열지 않은 단계: [이름, 배울 내용]
+const LATER = [['초등 4~6학년 (10~12세)', '4~6학년 한자, 보통체 문장, 긴 글 읽기'], ['중학교와 고등학교', '중학 한자, 존댓말 기초, 수필과 소설'], ['대학과 회사', '경어, 이메일, 면접'], ['JLPT N5~N1 실전', '급수별 문제 유형, 모의고사']];
+const stageOf = age => age <= 2 ? 0 : age <= 5 ? 1 : age <= 7 ? 2 : 3;
+const sceneOf = st => scene(Math.min(st, 2)); // 8세 이후는 아직 학교 배경을 쓴다
 
 const SK = {}; STROKES.forEach(x => SK[x.c] = x.s);
 
@@ -283,7 +288,7 @@ function viewToday() {
     set += `<div class="note">다음 추천 단원 <b>${esc(nu.title)}</b>은(는) 아직 준비 중이에요. 성장 지도에서 열린 단원을 골라 공부할 수 있어요.</div><button class="alt" onclick="location.hash='#map'">성장 지도 보기</button>`;
   } else set += `<div class="note">지금 만든 단원을 모두 마쳤어요. 8살 이후 단원은 준비 중이에요.</div>`;
   if (due) set += `<button class="${ses || (nu && READY.has(nu.id)) ? 'alt' : 'go'}" data-act="review">복습 ${due}개 하기</button>`;
-  return `<div class="scene">${scene(st)}<div class="age"><div class="w"><span>${age}살 · ${STAGES[st].name}</span></div></div></div>
+  return `<div class="scene">${sceneOf(st)}<div class="age"><div class="w"><span>${age}살 · ${STAGES[st].name}</span></div></div></div>
   <div class="w">
   ${Voice.missing ? `<section><div class="note">이 기기에서 일본어 음성을 찾지 못했어요. 소리가 나지 않거나 어색하면 <button class="alt" style="min-height:36px;padding:2px 10px" data-act="voicehelp">설치 방법</button> 을 보세요. 듣기 문제마다 "글자로 보기"가 있어요.</div></section>` : ''}
   <section class="next"><h2>오늘의 세트</h2>${set}</section>
@@ -314,7 +319,7 @@ function mapUnits() {
     const dn = ids.filter(id => S().done[id]).length;
     html += `<div class="stage"><h2>${st.ages} · ${st.name}</h2><span class="sub">${dn}/${ids.length}</span></div><div class="list">${ids.map(id => unitBtn(id, ++n)).join('')}</div>`;
   });
-  html += `<div class="stage"><h2>8세 이후</h2><span class="sub">준비 중</span></div><div class="list">${LATER.map(t => `<div class="li"><span class="dot">${IC.lock}</span><span class="t"><b>${t}</b><span class="sub">준비 중이에요</span></span></div>`).join('')}</div>`;
+  html += `<div class="stage"><h2>10세 이후</h2><span class="sub">준비 중</span></div><div class="list">${LATER.map(([t, d]) => `<div class="li"><span class="dot">${IC.lock}</span><span class="t"><b>${t}</b><span class="sub">${d} · 준비 중</span></span></div>`).join('')}</div>`;
   return html;
 }
 const GOJU = ['あいうえお', 'かきくけこ', 'さしすせそ', 'たちつてと', 'なにぬねの', 'はひふへほ', 'まみむめも', 'や・ゆ・よ', 'らりるれろ', 'わ・・・を', 'ん・・・・'];
@@ -363,7 +368,7 @@ function viewReview() {
 function viewMe() {
   const s = S(), keys = Object.keys(s.srs);
   const cnt = p => keys.filter(k => k.startsWith(p)).length;
-  const nChar = cnt('c:'), nWord = cnt('w:') + cnt('v:'), nKanji = cnt('j:'), nSent = cnt('s:');
+  const nChar = cnt('c:'), nWord = cnt('w:') + cnt('v:') + cnt('f:'), nKanji = cnt('j:'), nSent = cnt('s:');
   const days = []; for (let i = 6; i >= 0; i--) days.push(addDays(today(), -i));
   const max = Math.max(10, ...days.map(d => s.days[d] || 0));
   const wk = '일월화수목금토';
@@ -411,11 +416,15 @@ function unitSheet(id) {
     baby: '듣기 → 그림 고르기 → 퀴즈', kana: '듣기 → 읽기 → 쓰기 → 단어 만들기 → 퀴즈', words: '듣기 → 읽기 → 쓰기 → 단어 만들기 → 퀴즈',
     kanji: '듣기 → 읽기 → 쓰기 → 단어 만들기 → 퀴즈', gram: '듣기 → 읽기 → 쓰기 → 문장 만들기 → 퀴즈', story: '듣기 → 읽기 → 쓰기 → 순서 맞추기 → 퀴즈'
   }[u.kind];
+  const g = u.kind === 'gram' ? GRAM[u.gi] : null;
   const b = openSheet(`<p class="sub">${u.age}살 · ${STAGES[stageOf(u.age)].name}</p><h2>${esc(u.title)}</h2>${prev}
   ${u.tip ? `<p class="note" style="text-align:left">${esc(u.tip)}</p>` : `<p class="sub">${esc(u.desc)}</p>`}
-  <p class="sub">${steps} · 약 5분</p>
-  <button class="go" data-go>${S().done[id] ? '다시 하기' : '시작하기'}</button>`, u.title);
+  ${g && g.rules ? rulesHTML(g) : ''}
+  <p class="sub">${u.wopt ? '듣기 → 읽기 → 단어 만들기 → 퀴즈 (쓰기는 골라서)' : g && g.conj ? '듣기 → 읽기 → 쓰기 → 활용 연습 → 문장 만들기 → 퀴즈' : steps} · 약 5분</p>
+  <button class="go" data-go>${S().done[id] ? '다시 하기' : '시작하기'}</button>
+  ${u.wopt ? '<button class="alt" data-gow>쓰기 연습까지 하기</button>' : ''}`, u.title);
   $('[data-go]', b).onclick = () => { closeSheet(); startUnit(id); };
+  if (u.wopt) $('[data-gow]', b).onclick = () => { closeSheet(); startUnit(id, { write: true }); };
 }
 function charSheet(c) {
   const info = CH[c];
@@ -751,11 +760,14 @@ const vocabListen = (w, pool, step) => mc({ id: 'v:' + w, step, prompt: '잘 듣
 const kjFb = k => { const K = KJ[k]; return `${ja(k)} ${esc(K.hun)} · 음독 <span lang="ja">${esc(K.on)}</span> · 훈독 <span lang="ja">${esc(K.kun)}</span>`; };
 const kanjiHun = (k, pool, step) => mc({ id: 'j:' + k, step, prompt: '이 한자의 뜻과 음은?', big: k, opts: opts4(KJ[k].hun, pool.map(x => KJ[x].hun)), ans: KJ[k].hun, fb: kjFb(k) });
 const kanjiRead = (k, pool, step) => { const K = KJ[k]; return mc({ id: 'j:' + k, step, prompt: '어떻게 읽을까요?', big: K.ex, sub: K.mean, opts: opts4(K.rd, pool.map(x => KJ[x].rd)), optJa: 1, ans: K.rd, sayAfter: K.rd, fb: `${ja(K.ex)} = <span lang="ja">${esc(K.rd)}</span> (${esc(K.mean)})` }); };
-function kanjiTasks(u) {
-  const ks = u.items, t = [];
+// opt.write: 쓰기가 선택인 단원(wopt)에서 쓰기 연습까지 할 때
+function kanjiTasks(u, opt = {}) {
+  const ks = u.items, t = [], write = !u.wopt || opt.write;
   ks.forEach(k => t.push({ t: 'intro', k: 'j', ref: k, step: '듣기', id: 'j:' + k }));
   shuffle(ks).forEach((k, i) => t.push(i % 2 ? kanjiRead(k, ks, '읽기') : kanjiHun(k, ks, '읽기')));
-  const wk = pickN(ks, 3); wk.forEach(k => t.push(...writeSteps(k)));
+  // 읽기만 하는 세트는 쓰기 대신 읽기 문제를 한 번 더 낸다
+  if (!write) shuffle(ks).slice(0, 3).forEach((k, i) => t.push(i % 2 ? kanjiHun(k, ks, '읽기') : kanjiRead(k, ks, '읽기')));
+  const wk = write ? pickN(ks, 3) : []; wk.forEach(k => t.push(...writeSteps(k)));
   pickN(ks.filter(k => [...KJ[k].ex].length > 1), 2).forEach(k => {
     const K = KJ[k], letters = [...K.ex];
     t.push({ t: 'build', id: 'j:' + k, ref: K.ex, ko: K.mean, say: K.rd, tiles: shuffle([...letters, ...pickN(ks.filter(x => !letters.includes(x)), 1)]), step: '단어 만들기' });
@@ -767,7 +779,7 @@ function kanjiTasks(u) {
   });
   const k = pickN(ks, 1)[0], K = KJ[k];
   t.push(mc({ id: 'j:' + k, step: '퀴즈', prompt: '잘 듣고 들린 말을 고르세요', say: K.rd, auto: 1, peek: `한글 발음: <b>${esc(hg(K.rd))}</b>`, opts: opts4(K.ex, ks.map(x => KJ[x].ex)), optJa: 1, ans: K.ex, fb: `${ja(K.ex)} = <span lang="ja">${esc(K.rd)}</span> (${esc(K.mean)})` }));
-  t.push(kanjiDict(pickN(wk, 1)[0], '퀴즈'));
+  if (wk.length) t.push(kanjiDict(pickN(wk, 1)[0], '퀴즈'));
   return t;
 }
 // 쓰기: 덧쓰기 → 첫 획만 보고 쓰기
@@ -790,11 +802,17 @@ function sentBuild(id, step) {
   return { t: 'build', sent: 1, id, ref: tiles.join(''), alt: sentAnswers(x.s, x.re), ko: x.ko, say: x.s, show: x.s, tiles: shuffle([...tiles, x.d]), extra: x.d, step };
 }
 const sentMean = (id, pool, step, listen) => { const x = SENT[id]; return mc({ id, step, prompt: listen ? '잘 듣고 뜻을 고르세요' : '무슨 뜻일까요?', big: listen ? '' : x.s, say: listen ? x.s : '', auto: listen ? 1 : 0, peek: listen ? ja(x.s) : '', opts: opts4(x.ko, pool.map(y => SENT[y].ko)), ans: x.ko, sayAfter: listen ? '' : x.s, fb: `${ja(x.s)} ${hgSpan(x.s)}<br>${esc(x.ko)}` }); };
+// 동사 활용표(て형 등). rules: [동사 종류, 끝 글자, 바뀌는 꼴, 예]
+const rulesHTML = g => `<table class="rules"><thead><tr><th>종류</th><th>끝 글자</th><th>바뀜</th><th>예</th></tr></thead><tbody>${g.rules.map(r => `<tr>${r.map((c, i) => `<td${i ? ' lang="ja"' : ''}>${i ? ja(c) : esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>${g.note ? `<p class="sub" style="text-align:left">${esc(g.note)}</p>` : ''}`;
+// 활용 연습: 사전형을 보고 바뀐 꼴을 고른다. 복습 id는 f:사전형
+const CONJ = {}; GRAM.forEach((g, gi) => (g.conj || []).forEach(c => CONJ[plainJa(c[0])] = { c, gi }));
+const conjTask = ([dict, ko, ans, wrong], step) => mc({ id: 'f:' + plainJa(dict), step, prompt: `"${ko}"의 て형은?`, big: dict, opts: shuffle([ans, ...wrong]), optJa: 1, ans, sayAfter: ans, fb: `${ja(dict)} → ${ja(ans)}` });
 function gramTasks(u) {
   const g = GRAM[u.gi], ids = u.items, t = [];
   ids.forEach((id, i) => t.push({ t: 'intro', k: 's', ref: id, tip: i === 0, step: '듣기', id }));
   pickN(ids, 2).forEach(id => t.push(sentMean(id, ids, '읽기')));
   pickN(kanjiIn(ids.map(id => SENT[id].s).join('')), 2).forEach(c => t.push(...writeSteps(c)));
+  if (g.conj) pickN(g.conj, 6).forEach(c => t.push(conjTask(c, '활용 연습')));
   shuffle(ids).forEach(id => t.push(sentBuild(id, '문장 만들기')));
   g.q.forEach(([a, ans, b, wrong, ko]) => t.push(mc({ step: '퀴즈', prompt: '빈칸에 알맞은 말은?', big: a + '（　）' + b, sub: ko, opts: shuffle([ans, ...wrong]), optJa: 1, ans, sayAfter: a + ans + b, fb: `${ja(a + ans + b)}<br>${esc(ko)}<br><span class="sub">${esc(g.tip)}</span>` })));
   t.push(sentMean(pickN(ids, 1)[0], ids, '퀴즈', true));
@@ -817,14 +835,14 @@ function storyTasks(u) {
 
 const itemId = tk => ('id' in tk) ? tk.id : tk.t === 'lpic' ? 'w:' + tk.ref : ['lch', 'rch'].includes(tk.t) ? 'c:' + tk.ref : null;
 
-async function startUnit(id) {
+async function startUnit(id, opt = {}) {
   if (!READY.has(id)) { toast('이 단원은 다음 단계에서 열려요.'); return; }
   const ses = S().session;
   if (ses && !(ses.kind === 'unit' && ses.uid === id)) {
     if (!await ask('하던 세트가 있어요', '새로 시작하면 하던 세트는 사라져요.', '새로 시작')) return;
   } else if (ses) return openLesson(ses);
   const u = U[id];
-  const tasks = { baby: babyTasks, kana: kanaTasks, words: wordsTasks, kanji: kanjiTasks, gram: gramTasks, story: storyTasks }[u.kind](u);
+  const tasks = { baby: babyTasks, kana: kanaTasks, words: wordsTasks, kanji: kanjiTasks, gram: gramTasks, story: storyTasks }[u.kind](u, opt);
   openLesson({ kind: 'unit', uid: id, tasks, i: 0, n: 0, ok: 0, res: {}, age: curAge() });
 }
 async function startReview() {
@@ -836,7 +854,8 @@ async function startReview() {
     const v = id.slice(2);
     const two = Math.random() < .5, dict = Math.random() < 1 / 3;
     if (dict && id[0] === 'c' && SK[v] && CH[v]) return kanaDict(v, '복습');
-    if (dict && id[0] === 'j') return kanjiDict(v, '복습');
+    if (dict && id[0] === 'j' && KJ[v] && !KJ[v].opt) return kanjiDict(v, '복습'); // 쓰기가 선택인 한자는 복습에서도 읽기만
+    if (id[0] === 'f') return conjTask(CONJ[v].c, '복습');
     if (id[0] === 'w') return { t: 'lpic', ref: v, opts: shuffle([v, ...pickN(words, 3, [v])]), step: '복습' };
     if (id[0] === 'v') { const pool = U[VOC[v].uid].items; return two ? vocabMean(v, pool, '복습') : vocabListen(v, pool, '복습'); }
     if (id[0] === 'j') { const pool = U[KJ[v].uid].items; return two ? kanjiHun(v, pool, '복습') : kanjiRead(v, pool, '복습'); }
@@ -914,7 +933,7 @@ const VIEWS = {
     }
     if (tk.k === 's') {
       const x = SENT[tk.ref], g = GRAM[x.g];
-      return `${kindLabel(tk)}${tk.tip ? `<p class="note" style="text-align:left"><b>${esc(g.d)}</b><br>${esc(g.tip)}</p>` : ''}
+      return `${kindLabel(tk)}${tk.tip ? `<p class="note" style="text-align:left"><b>${esc(g.d)}</b><br>${esc(g.tip)}</p>${g.rules ? rulesHTML(g) : ''}` : ''}
       <div class="st">${ja(x.s)}</div>${hgSpan(x.s)}<p class="q">${esc(x.ko)}</p>${sayBtn(x.s, true)}`;
     }
     if (tk.k === 'story') {
@@ -1133,7 +1152,7 @@ function finishLesson() {
     }
     if (u.kind === 'words') u.items.forEach(w => srsAdd('v:' + w));
     if (u.kind === 'kanji') { u.items.forEach(k => srsAdd('j:' + k)); if (album('kanji', u.items[0])) notes.push('성장 앨범에 "첫 한자"가 생겼어요.'); }
-    if (u.kind === 'gram') { u.items.forEach(id => srsAdd(id)); if (album('sent', plainJa(SENT[u.items[0]].s))) notes.push('성장 앨범에 "첫 문장"이 생겼어요.'); }
+    if (u.kind === 'gram') { u.items.forEach(id => srsAdd(id)); Object.keys(s.res).filter(k => k.startsWith('f:')).forEach(srsAdd); /* 활용 연습에서 푼 동사 */ if (album('sent', plainJa(SENT[u.items[0]].s))) notes.push('성장 앨범에 "첫 문장"이 생겼어요.'); }
     if (u.kind === 'story' && album('story', plainJa(STORY[u.si].t))) notes.push('성장 앨범에 "첫 이야기"가 생겼어요.');
   } else {
     Object.entries(s.res).forEach(([id, ok]) => srsResult(id, ok));
@@ -1146,7 +1165,7 @@ function finishLesson() {
   const grown = s.kind === 'unit' && after > before;
   $('.bar i').style.width = '100%';
   $('#bd').innerHTML = `<div>
-    ${grown ? `<div class="scene" style="width:100%;border-radius:16px;height:220px">${scene(stageOf(after))}</div><h1>${after}살이 되었어요!</h1>${stageOf(after) > stageOf(before) ? `<p>${STAGES[stageOf(after)].name}에 들어갔어요.</p>` : ''}` : '<h1>세트 완료!</h1>'}
+    ${grown ? `<div class="scene" style="width:100%;border-radius:16px;height:220px">${sceneOf(stageOf(after))}</div><h1>${after}살이 되었어요!</h1>${stageOf(after) > stageOf(before) ? `<p>${STAGES[stageOf(after)].name}에 들어갔어요.</p>` : ''}` : '<h1>세트 완료!</h1>'}
     <p class="q">처음에 맞힌 문제 ${s.ok} / ${s.tasks.filter(t => !t.again && t.t !== 'intro' && !(t.t === 'write' && t.mode !== 'none')).length}</p>
     ${s.kind === 'unit' ? '<p class="sub">배운 것은 내일부터 복습에 나와요.</p>' : '<p class="sub">다음 복습 날짜가 정해졌어요.</p>'}
     ${notes.map(n => `<p class="note">${n}</p>`).join('')}

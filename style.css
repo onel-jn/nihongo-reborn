@@ -114,3 +114,5 @@ textarea{min-height:90px;font-family:monospace;font-size:13px;word-break:break-a
 .pad:not(.s){max-height:41vh}
 .wbox,.wbox-in{width:100%;display:grid;gap:12px;justify-items:center}
 .wbox .seg{width:100%}.wbox .seg button{white-space:nowrap;font-size:15px;padding:6px 2px}
+.mob{transform-box:view-box;transform-origin:262px 20px;animation:sway 4s ease-in-out infinite}@keyframes sway{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(4deg)}}@media (prefers-reduced-motion:reduce){.mob{animation:none}}
+.rules{width:100%;border-collapse:collapse;font-size:15px;margin:6px 0;text-align:left}.rules th,.rules td{border-bottom:1px solid var(--line);padding:6px 4px;vertical-align:top}.rules th{font-size:13px;color:var(--sub,inherit);font-weight:600}.rules td:first-child{white-space:nowrap}
