@@ -154,27 +154,56 @@ function initVoice() {
   speechSynthesis.addEventListener ? speechSynthesis.addEventListener('voiceschanged', f) : (speechSynthesis.onvoiceschanged = f);
   setTimeout(() => { if (!Voice.checked) { f(); if (!Voice.checked) { Voice.checked = true; Voice.missing = true; if (TAB === 'today' && $('#ls').hidden) render(); } } }, 2500);
 }
-let voiceWarned = false;
+let voiceWarned = false, voiceErrWarned = false;
+// 휴대폰 브라우저 대응
+// - 말하는 중인 문장 객체를 잡아 두지 않으면 일부 브라우저(안드로이드 크롬)가 지워 버려 소리가 끊긴다
+// - cancel() 바로 뒤의 speak()를 무시하는 브라우저가 있어, 멈춘 경우에만 조금 뒤에 말한다
+// - 아이폰 사파리는 사용자가 한 번 누르기 전에는 소리를 내지 않아, 첫 터치 때 소리 없는 문장으로 음성을 깨운다
+const speaking = [];
 function utter(text) {
   const u = new SpeechSynthesisUtterance(reading(text).replace(/\s+/g, '').replace(/（　）/g, '、'));
   u.lang = 'ja-JP';
   if (Voice.ja) u.voice = Voice.ja;
-  u.rate = S().settings.rate || 1;
+  u.rate = Number(S().settings.rate) || 1;
+  u.onend = () => { const i = speaking.indexOf(u); if (i >= 0) speaking.splice(i, 1); };
+  u.onerror = e => {
+    u.onend();
+    if (['canceled', 'interrupted'].includes(e.error) || voiceErrWarned) return;
+    voiceErrWarned = true;
+    toast('소리를 내지 못했어요. 무음 모드와 미디어 볼륨을 확인해 주세요. 계속 안 되면 내 기록 > 설정 > 일본어 음성을 보세요.', 5000);
+  };
+  speaking.push(u);
   return u;
+}
+function speakNow(list) {
+  const ss = speechSynthesis, busy = ss.speaking || ss.pending;
+  if (busy) ss.cancel();
+  const go = () => { if (ss.paused) ss.resume(); list.forEach(t => ss.speak(utter(t))); };
+  busy ? setTimeout(go, 80) : go();
 }
 function sayAll(list) {
   if (!('speechSynthesis' in window)) { toast('이 브라우저는 음성을 지원하지 않아요.'); return; }
-  speechSynthesis.cancel(); list.forEach(t => speechSynthesis.speak(utter(t)));
+  speakNow(list);
 }
 function say(text) {
   if (!('speechSynthesis' in window)) { toast('이 브라우저는 음성을 지원하지 않아요. "글자로 보기"를 눌러 주세요.'); return; }
-  speechSynthesis.cancel();
-  speechSynthesis.speak(utter(text));
+  speakNow([text]);
   if (Voice.missing && !voiceWarned) { voiceWarned = true; toast('일본어 음성이 없어 발음이 어색할 수 있어요. 내 기록 > 설정에서 설치 방법을 볼 수 있어요.', 4500); }
 }
+let voiceUnlocked = false;
+function unlockVoice(e) {
+  if (voiceUnlocked || !('speechSynthesis' in window)) return;
+  voiceUnlocked = true;
+  if (e.target.closest && e.target.closest('[data-say]')) return; // 소리 버튼이면 그 소리가 깨워 준다
+  const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'ja-JP';
+  speaking.push(u); u.onend = u.onerror = () => { const i = speaking.indexOf(u); if (i >= 0) speaking.splice(i, 1); };
+  speechSynthesis.speak(u);
+}
+['pointerup', 'touchend', 'keydown'].forEach(ev => document.addEventListener(ev, unlockVoice, { capture: true, passive: true }));
 const VOICE_HELP = `<p><b>일본어 음성 설치 방법</b></p>
 <p>안드로이드: 설정 → 일반(또는 시스템) → 언어 → 텍스트 음성 변환 → Google 음성 엔진 설정 → 음성 데이터 설치 → 일본어</p>
 <p>아이폰: 설정 → 손쉬운 사용 → 읽기 및 말하기 → 음성 → 일본어</p>
+<p>소리가 전혀 안 나면: 아이폰은 옆면의 무음 스위치(또는 무음 모드)를 끄고, 안드로이드는 미디어 볼륨을 올려 주세요. 브라우저 앱 안의 미리보기 대신 Safari나 Chrome으로 열어 주세요.</p>
 <p>윈도우: 설정 → 시간 및 언어 → 음성 → 음성 추가 → 일본어</p>
 <p>설치한 뒤 브라우저를 다시 열어 주세요. 소리가 안 나도 듣기 문제마다 "글자로 보기"가 있어요.</p>`;
 
@@ -384,7 +413,7 @@ function viewMe() {
    <label class="set"><span>후리가나 표시 <span class="sub">(한자 위 작은 읽기)</span></span><input type="checkbox" data-set="furi"${st.furi ? ' checked' : ''}></label>
    <div class="set"><label for="rate">음성 속도 <span class="sub" id="ratev">${st.rate.toFixed(1)}배</span></label><span class="row"><input id="rate" type="range" min="0.5" max="1.3" step="0.1" value="${st.rate}" data-set="rate">${sayBtn('こんにちは', false, '속도 들어 보기')}</span></div>
    <div class="set"><label for="theme">화면</label><select id="theme" data-set="theme" style="width:auto">${[['auto', '기기 설정 따르기'], ['light', '밝게'], ['dark', '어둡게']].map(([v, l]) => `<option value="${v}"${st.theme === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
-   <div class="set"><span>일본어 음성 ${Voice.checked ? (Voice.missing ? '<span class="sub">찾지 못함</span>' : `<span class="sub">${esc(Voice.ja.name)}</span>`) : ''}</span><button class="alt" data-act="voicehelp">설치 방법</button></div>
+   <div class="set"><span>일본어 음성 ${Voice.checked ? (Voice.missing ? '<span class="sub">찾지 못함</span>' : `<span class="sub">${esc(Voice.ja.name)}</span>`) : ''}</span><span class="row" style="gap:6px"><button class="alt" data-say="こんにちは">들어 보기</button><button class="alt" data-act="voicehelp">설치 방법</button></span></div>
   </div></section>
   <section><h2>기록 백업</h2><p class="sub" style="margin-top:6px">기록은 이 기기의 브라우저에만 저장돼요. 다른 기기로 옮기거나 지켜 두려면 백업 코드를 복사해 두세요.</p>
    <div class="next" style="margin-top:12px">
