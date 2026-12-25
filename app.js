@@ -423,14 +423,33 @@ function charSheet(c) {
   const b = openSheet(`<div class="gl" lang="ja">${c}</div>
   <p><b>${esc(soundOf(c))}</b> <span class="sub">${esc(romaOf(c))}</span></p>
   ${sayBtn(c, true)}
-  ${strokes ? `${padHTML(c, 'pad s')}<div class="row" style="justify-content:center"><button class="alt" data-replay>획순 다시 보기</button><span class="sub">${strokes.length}획</span></div>` : ''}
+  ${strokes ? strokeBox(c) : ''}
   ${info && info.w !== c ? `<div class="ph" style="width:100%;text-align:left">${sayBtn(info.w)}<div class="t">${ja(info.w)} ${hgSpan(info.w)}<div class="sub">${esc(info.ko)}</div></div></div>` : ''}
   <p class="credit" style="width:100%">${CREDIT_SHORT}</p>`, c + ' 글자');
   say(c);
-  if (strokes) {
-    const svg = $('.pad', b); const play = () => animateStrokes(svg, c, 'd');
-    play(); $('[data-replay]', b).onclick = play;
-  }
+  if (strokes) bindStrokeBox(b, c);
+}
+// 글자표 창의 획순 칸: 획순 애니메이션과 "써 보기"(연습용, 기록에는 남기지 않음)
+const strokeBox = c => `<div class="wbox"><div class="wbox-in">${padHTML(c, 'pad s')}
+  <div class="row" style="justify-content:center"><button class="alt" data-replay>획순 다시 보기</button><button class="go" data-try style="width:auto">써 보기</button><span class="sub">${SK[c].length}획</span></div></div></div>`;
+function bindStrokeBox(b, c) {
+  const svg = $('.wbox .pad', b), play = () => animateStrokes(svg, c, 'd');
+  play();
+  $('[data-replay]', b).onclick = play;
+  $('[data-try]', b).onclick = () => writePractice($('.wbox-in', b), c, 'full');
+}
+function writePractice(box, c, mode) {
+  box.innerHTML = `<div class="seg" role="group" aria-label="쓰기 방법" style="margin-top:0">${[['full', '덧쓰기'], ['first', '첫 획만'], ['none', '혼자 쓰기']].map(([m, l]) => `<button data-wm="${m}" aria-pressed="${m === mode}">${l}</button>`).join('')}</div>
+  ${padHTML(c, 'pad', mode)}<p class="wmsg" aria-live="polite"></p>
+  <div class="row" style="justify-content:center"><button class="alt" data-wreplay>획순 보기</button><button class="alt" data-wclear>다시 쓰기</button></div>`;
+  const svg = $('.pad', box), msg = $('.wmsg', box);
+  const w = new Writer(svg, c, msg, fails => { msg.textContent = fails ? `다 썼어요! ${fails}번 고쳐 썼어요. 다시 쓰기를 눌러 한 번 더 해 보세요.` : '잘 썼어요! 순서와 방향 모두 정확해요.'; }, mode);
+  w.reset();
+  const demo = () => animateStrokes(svg, c, 'h', null, () => { $('.dd', svg).innerHTML = ''; w.reset(); });
+  $$('[data-wm]', box).forEach(x => x.onclick = () => writePractice(box, c, x.dataset.wm));
+  $('[data-wreplay]', box).onclick = demo;
+  $('[data-wclear]', box).onclick = () => { svg._run = (svg._run || 0) + 1; w.reset(); };
+  if (mode === 'full') demo();
 }
 
 function kanjiSheet(k) {
@@ -439,10 +458,9 @@ function kanjiSheet(k) {
   <dl class="fact"><dt>음독</dt><dd lang="ja">${esc(none(K.on))}</dd><dt>훈독</dt><dd lang="ja">${esc(none(K.kun))}</dd>
   <dt>예시</dt><dd>${ja(K.ex)} <span lang="ja">(${esc(K.rd)})</span> ${sayBtn(K.rd)}<br>${esc(K.mean)}</dd>
   <dt>한국어</dt><dd>${K.kr === '-' ? '자주 쓰는 단어 없음' : esc(K.kr)}</dd><dt>JLPT</dt><dd>${jl(k)} (추정)</dd></dl>
-  ${padHTML(k, 'pad s')}<div class="row" style="justify-content:center"><button class="alt" data-replay>획순 다시 보기</button><span class="sub">${SK[k].length}획</span></div>
+  ${strokeBox(k)}
   <p class="credit" style="width:100%">${CREDIT_SHORT}</p>`, k + ' 한자');
-  const svg = $('.pad', b), play = () => animateStrokes(svg, k, 'd');
-  play(); $('[data-replay]', b).onclick = play;
+  bindStrokeBox(b, k);
 }
 
 // ═════════ 그림일기 ═════════
